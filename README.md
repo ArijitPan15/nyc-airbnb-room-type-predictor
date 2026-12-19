@@ -253,11 +253,12 @@ Example response structure:
 ```json
 {
   "Predicted_room_type": "Entire home/apt",
-  "Probability": [0.91, 0.08, 0.01]
+  "Probability": [0.91, 0.08, 0.01],
+  "Classes": ["Entire home/apt", "Private room", "Shared room"]
 }
 ```
 
-The exact probability values depend on the supplied input.
+The exact probabilities and ordering depend on the trained model and input. Each `Probability` element corresponds to the label at the same index in `Classes`; consumers should not assume a fixed alphabetical ordering.
 
 ## Running Locally
 
@@ -396,3 +397,13 @@ This project demonstrates practical experience with:
 **Arijit Pan**  
 B.Tech — Information Technology  
 Backend / Python / Machine Learning
+
+
+## API regression tests
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m unittest -v test_api.py
+```
+
+The tests use a mock prediction pipeline so they do not require loading a trained artifact. They cover input validation, the health endpoint, and class-probability alignment. They do not measure model accuracy.
