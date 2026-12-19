@@ -1,12 +1,38 @@
-from fastapi import FastAPI
-import pandas as pd
-from pydantic import BaseModel, Field
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 import joblib
+import pandas as pd
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from typing import Annotated
 
 
-app = FastAPI()
+COLUMNS = [
+    "latitude", "longitude", "price", "minimum_nights", "number_of_reviews",
+    "reviews_per_month", "calculated_host_listings_count", "availability_365",
+    "neighbourhood_group", "neighbourhood",
+]
+MODEL_PATH = Path(__file__).resolve().parent / "Model_Pipeline.pkl"
+NonEmptyText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
+
+def load_model():
+    # Only load the repository's trusted, pre-trained artifact.
+    return joblib.load(MODEL_PATH)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.model = load_model()
+    try:
+        yield
+    finally:
+        del app.state.model
+
+
+app = FastAPI(title="NYC Airbnb Room Type Predictor", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -15,39 +41,45 @@ app.add_middleware(
 )
 
 
-COLUMNS = ["latitude", "longitude", "price", "minimum_nights",
-    "number_of_reviews", "reviews_per_month",
-    "calculated_host_listings_count", "availability_365",
-    "neighbourhood_group", "neighbourhood",]
-
-model = joblib.load("Model_Pipeline.pkl")  # Load the pre-trained model pipeline
-
-#Pydantic Model = the input validation
 class Features(BaseModel):
-    latitude: float = Field(..., ge=-90, le=90, description="Latitude coordinate")
-    longitude: float = Field(..., ge=-180, le=180, description="Longitude coordinate")
-    price: float = Field(..., gt=0, description="Price per night, must be positive")
-    minimum_nights: int = Field(..., ge=1, le=365, description="Minimum nights required for booking")
-    number_of_reviews: int = Field(..., ge=0, description="Total number of reviews")
-    reviews_per_month: float = Field(..., ge=0, description="Average reviews per month")
-    calculated_host_listings_count: int = Field(..., ge=0, description="Number of listings by this host")
-    availability_365: int = Field(..., ge=0, le=365, description="Days available out of 365")
-    neighbourhood_group: str = Field(..., min_length=1, description="Borough or neighbourhood group")
-    neighbourhood: str = Field(..., min_length=1, description="Specific neighbourhood name")
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
+
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+    price: float = Field(gt=0)
+    minimum_nights: int = Field(ge=1, le=365)
+    number_of_reviews: int = Field(ge=0)
+    reviews_per_month: float = Field(ge=0)
+    calculated_host_listings_count: int = Field(ge=0)
+    availability_365: int = Field(ge=0, le=365)
+    neighbourhood_group: NonEmptyText
+    neighbourhood: NonEmptyText
 
 
+class Prediction(BaseModel):
+    Predicted_room_type: str
+    Probability: list[float]
+    Classes: list[str]
 
-@app.get('/')
+
+@app.get("/")
 def greet():
     return "Hello Guyss"
 
 
-@app.post('/predict')
-def predict(features: Features):
-    row = pd.DataFrame([features.dict()], columns=COLUMNS)
-    prediction  = model.predict(row)
-    probability = model.predict_proba(row)
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
-    return {
-        "Predicted_room_type": prediction[0],
-        "Probability": probability.tolist()[0]}
+
+@app.post("/predict", response_model=Prediction)
+def predict(features: Features, request: Request):
+    model = request.app.state.model
+    row = pd.DataFrame([features.model_dump()], columns=COLUMNS)
+    prediction = model.predict(row)
+    probabilities = model.predict_proba(row)
+    return Prediction(
+        Predicted_room_type=str(prediction[0]),
+        Probability=[float(value) for value in probabilities[0]],
+        Classes=[str(label) for label in model.classes_],
+    )
