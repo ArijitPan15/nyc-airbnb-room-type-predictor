@@ -154,15 +154,15 @@ const probList = document.getElementById("probList");
 
 function renderResult(result) {
   const predicted = result.Predicted_room_type;
-  const probs = result.Probability; // array aligned to model.classes_ order
-
-  // Pair each class with its probability. We trust ROOM_CLASSES order
-  // matches sklearn's alphabetical classes_ output; fall back gracefully
-  // if lengths mismatch.
-  const paired = ROOM_CLASSES.map((cls, i) => ({
-    ...cls,
-    prob: typeof probs?.[i] === "number" ? probs[i] : 0,
-  }));
+  const probs = result.Probability;
+  // Prefer labels supplied by the API; fall back to the old class ordering
+  // when connecting to an older deployment.
+  const labels = Array.isArray(result.Classes) ? result.Classes : ROOM_CLASSES.map(cls => cls.key);
+  const byLabel = new Map(labels.map((label, index) => [label, probs?.[index]]));
+  const paired = ROOM_CLASSES.map(cls => {
+    const probability = byLabel.get(cls.key);
+    return { ...cls, prob: Number.isFinite(probability) ? Math.min(1, Math.max(0, probability)) : 0 };
+  });
 
   resultEmpty.hidden = true;
   resultContent.hidden = false;
